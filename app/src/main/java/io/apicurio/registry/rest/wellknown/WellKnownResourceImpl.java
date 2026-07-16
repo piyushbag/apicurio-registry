@@ -37,6 +37,7 @@ import io.apicurio.registry.storage.dto.SearchFilter;
 import io.apicurio.registry.storage.dto.SearchedArtifactDto;
 import io.apicurio.registry.storage.dto.StoredArtifactVersionDto;
 import io.apicurio.registry.storage.error.ArtifactNotFoundException;
+import io.apicurio.registry.storage.error.RegistryStorageException;
 import io.apicurio.registry.storage.error.VersionNotFoundException;
 import io.apicurio.registry.types.ArtifactType;
 import io.apicurio.registry.utils.StringUtil;
@@ -47,6 +48,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.interceptor.Interceptors;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.Response;
@@ -537,8 +539,23 @@ public class WellKnownResourceImpl implements WellKnownResource {
             }
         }
 
-        ArtifactSearchResultsDto results = storage.searchArtifacts(filters, OrderBy.createdOn,
-                OrderDirection.desc, offset, limit, false);
+        ArtifactSearchResultsDto results;
+        try {
+            results = storage.searchArtifacts(filters, OrderBy.createdOn,
+                    OrderDirection.desc, offset, limit, false);
+        } catch (RegistryStorageException e) {
+            // SQL / in-memory storage does not implement structure filters yet (#8058).
+            // Surface a client error instead of a 500 when ?parameter= is used (#8628).
+            String message = e.getMessage();
+            if (message != null && message.contains("Filter type not supported")) {
+                throw new BadRequestException(
+                        "The 'parameter' query filter is not supported on this storage backend. "
+                                + "Search by name instead, or use a storage/search index that supports "
+                                + "structure filters.",
+                        e);
+            }
+            throw e;
+        }
 
         List<McpToolSearchResult> tools = new ArrayList<>();
         for (SearchedArtifactDto artifact : results.getArtifacts()) {
